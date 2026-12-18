@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Psiphon</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" data-state="disconnected">
+    <header class="topbar">
+      <div class="wordmark">Psiphon</div>
+      <div class="top-actions">
+        <button id="btn-stats" class="icon-btn hidden" title="Usage stats" aria-label="Usage stats">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></svg>
+        </button>
+        <button id="btn-logs" class="icon-btn" title="Logs" aria-label="Logs">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></svg>
+          <span id="logs-dot" class="live-dot hidden"></span>
+        </button>
+        <button id="btn-settings" class="icon-btn" title="Settings" aria-label="Settings">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="stage">
+      <button id="region-pill" class="region-pill" title="Region Selection">
+        <span id="region-pill-label">Fastest Region</span>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+
+      <div class="orb-wrap" aria-hidden="true">
+        <div class="orb"></div>
+      </div>
+
+      <h1 id="headline" class="headline">Start your<br />connection</h1>
+      <p id="subline" class="subline">Tap Connect to join the Psiphon network.</p>
+      <p id="connected-region" class="connected-region hidden"></p>
+    </main>
+
+    <footer class="controls">
+      <button id="btn-connect" class="connect-btn" aria-label="Connect"><span id="connect-label">Connect</span></button>
+      <div id="proxy-line" class="proxy-line hidden">SOCKS5 · 127.0.0.1:11081&nbsp;&nbsp;·&nbsp;&nbsp;HTTP · 127.0.0.1:18081</div>
+    </footer>
+  </div>
+
+  <!-- Bottom sheets -->
+  <div id="sheet-backdrop" class="sheet-backdrop hidden"></div>
+
+  <section id="sheet-region" class="sheet hidden" aria-label="Region Selection">
+    <div class="sheet-handle"></div>
+    <div class="sheet-head">
+      <h2>Region Selection</h2>
+      <button class="icon-btn sheet-close" data-close aria-label="Close">×</button>
+    </div>
+    <p class="sheet-note">Fastest Region automatically selects a server for you. To route your traffic through a specific country or region, choose it below.</p>
+    <div id="region-list" class="region-list"></div>
+    <button id="region-apply" class="primary-btn">Apply</button>
+  </section>
+
+  <section id="sheet-settings" class="sheet hidden" aria-label="Settings">
+    <div class="sheet-handle"></div>
+    <div class="sheet-head">
+      <h2>Settings</h2>
+      <button class="icon-btn sheet-close" data-close aria-label="Close">×</button>
+    </div>
+    <div class="setting-row">
+      <div>
+        <div class="setting-title">System proxy</div>
+        <div class="setting-desc">Set the system proxy (KDE + GNOME + session env) while connected; previous settings are restored on disconnect. Firefox uses its own settings — set SOCKS5 127.0.0.1:11081 manually there.</div>
+      </div>
+      <button id="toggle-system-proxy" class="toggle on" role="switch" aria-checked="true" aria-label="System proxy"><span></span></button>
+    </div>
+    <div class="setting-row">
+      <div>
+        <div class="setting-title">Local proxy</div>
+        <div class="setting-desc">SOCKS5 · 127.0.0.1:11081<br />HTTP · 127.0.0.1:18081</div>
+      </div>
+    </div>
+    <div class="setting-row">
+      <div>
+        <div class="setting-title">Core</div>
+        <div class="setting-desc" id="core-info">Bundled official psiphon-tunnel-core</div>
+        <div class="core-actions">
+          <button id="btn-import-core" class="small-btn">Import core…</button>
+          <button id="btn-reset-core" class="small-btn hidden">Use bundled core</button>
+        </div>
+      </div>
+    </div>
+    <div class="setting-row">
+      <div>
+        <div class="setting-title">About</div>
+        <div class="setting-desc">Psiphon for Linux v0.2.1 — unofficial Tauri UI around the official psiphon-tunnel-core. Uses the public/community network config.</div>
+      </div>
+    </div>
+  </section>
+
+  <section id="sheet-stats" class="sheet hidden" aria-label="Usage stats">
+    <div class="sheet-handle"></div>
+    <div class="sheet-head">
+      <h2>Usage stats</h2>
+      <button class="icon-btn sheet-close" data-close aria-label="Close">×</button>
+    </div>
+    <div class="usage">
+      <div id="stat-duration" class="usage-duration">0:00:00</div>
+      <div class="usage-duration-label">Connected</div>
+      <div class="usage-rows">
+        <div class="usage-row"><span class="usage-ico up">↑</span><div><div id="stat-upload" class="usage-value">0 KB</div><div class="usage-label">Uploaded</div></div></div>
+        <div class="usage-row"><span class="usage-ico down">↓</span><div><div id="stat-download" class="usage-value">0 KB</div><div class="usage-label">Downloaded</div></div></div>
+        <div class="usage-row"><span class="usage-ico">🌐</span><div><div id="stat-region" class="usage-value">—</div><div class="usage-label">Server Region</div></div></div>
+        <div class="usage-row"><span class="usage-ico up">↑</span><div><div id="stat-speed-up" class="usage-value">0 B/s</div><div class="usage-label">Upload speed</div></div></div>
+        <div class="usage-row"><span class="usage-ico down">↓</span><div><div id="stat-speed-down" class="usage-value">0 B/s</div><div class="usage-label">Download speed</div></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="sheet-logs" class="sheet sheet-tall hidden" aria-label="Logs">
+    <div class="sheet-handle"></div>
+    <div class="sheet-head">
+      <h2>Logs</h2>
+      <button class="icon-btn sheet-close" data-close aria-label="Close">×</button>
+    </div>
+    <pre id="log-view" class="log-view"></pre>
+    <div class="sheet-actions">
+      <button id="logs-copy" class="secondary-btn">Copy logs</button>
+      <button id="logs-clear" class="secondary-btn">Clear</button>
+    </div>
+  </section>
+
+  <script src="main.js"></script>
+</body>
+</html>

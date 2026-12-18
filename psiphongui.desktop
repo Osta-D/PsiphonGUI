@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Psiphon
+Comment=Unofficial Psiphon GUI for Linux
+Exec=psiphongui
+Icon=psiphongui
+Terminal=false
+Categories=Network;Security;
+Keywords=psiphon;vpn;proxy;censorship;
+StartupWMClass=Psiphon

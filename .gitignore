@@ -1,0 +1,11 @@
+node_modules/
+src-tauri/target/
+src-tauri/gen/
+# Official core binary is downloaded at build time, never committed
+src-tauri/resources/psiphon-tunnel-core-x86_64
+psiphon-tunnel-core-x86_64
+*.log
+.DS_Store
+# Arch packaging artifacts
+pkg/
+*.pkg.tar.zst
