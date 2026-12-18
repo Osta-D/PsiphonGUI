@@ -1,6 +1,6 @@
 # Maintainer: PsiphonGUI contributors
 pkgname=psiphongui
-pkgver=0.2.1
+pkgver=0.3.0
 pkgrel=1
 pkgdesc="Unofficial Psiphon GUI for Linux (Tauri wrapper around psiphon-tunnel-core)"
 arch=('x86_64')

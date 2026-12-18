@@ -74,6 +74,16 @@
     </div>
     <div class="setting-row">
       <div>
+        <div class="setting-title">TUN mode (system-wide)</div>
+        <div class="setting-desc">Route all system traffic through Psiphon. Asks for your password (pkexec) on connect and disconnect. Test build — check Logs if anything breaks.</div>
+        <div class="core-actions">
+          <button id="btn-tun-cleanup" class="small-btn hidden">Clean up leftover TUN state</button>
+        </div>
+      </div>
+      <button id="toggle-tun" class="toggle" role="switch" aria-checked="false" aria-label="TUN mode"><span></span></button>
+    </div>
+    <div class="setting-row">
+      <div>
         <div class="setting-title">Local proxy</div>
         <div class="setting-desc">SOCKS5 · 127.0.0.1:11081<br />HTTP · 127.0.0.1:18081</div>
       </div>
@@ -91,7 +101,7 @@
     <div class="setting-row">
       <div>
         <div class="setting-title">About</div>
-        <div class="setting-desc">Psiphon for Linux v0.2.1 — unofficial Tauri UI around the official psiphon-tunnel-core. Uses the public/community network config.</div>
+        <div class="setting-desc">Psiphon for Linux v0.3.0 — unofficial Tauri UI around the official psiphon-tunnel-core. Uses the public/community network config.</div>
       </div>
     </div>
   </section>
@@ -124,6 +134,7 @@
     <pre id="log-view" class="log-view"></pre>
     <div class="sheet-actions">
       <button id="logs-copy" class="secondary-btn">Copy logs</button>
+      <button id="logs-copy-errors" class="secondary-btn">Copy errors only</button>
       <button id="logs-clear" class="secondary-btn">Clear</button>
     </div>
   </section>

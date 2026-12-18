@@ -42,6 +42,10 @@ struct Inner {
     saved_kde_proxy: Option<SavedKdeProxy>,
     saved_gnome_mode: Option<String>,
     kde_proxy_applied: bool,
+    tun_active: bool,
+    tun_packet_channel: bool,
+    tun_connected_at: Option<std::time::Instant>,
+    tun_channel_error_reported: bool,
 }
 
 pub struct AppState(Arc<Mutex<Inner>>);
@@ -139,7 +143,7 @@ fn find_core_binary(app: &AppHandle) -> Option<PathBuf> {
     None
 }
 
-fn write_core_config(app: &AppHandle, region: &Option<String>) -> Result<PathBuf, String> {
+fn write_core_config(app: &AppHandle, region: &Option<String>, tun_mode: bool) -> Result<PathBuf, String> {
     let data_dir = app
         .path()
         .app_data_dir()
@@ -158,6 +162,14 @@ fn write_core_config(app: &AppHandle, region: &Option<String>) -> Result<PathBuf
         "UseIndistinguishableTLS": true,
         "EmitBytesTransferred": true
     });
+    if tun_mode {
+        // Packet tunnel: diagnostic notices include the crucial
+        // "DialPacketTunnelChannel: established channel" Info notice;
+        // without it we cannot tell proxy-tunnel-up from packet-channel-up.
+        config["EmitDiagnosticNotices"] = serde_json::json!(true);
+        config["TunnelWholeDevice"] = serde_json::json!(1);
+        config["PacketTunnelTransparentDNSIPv4Address"] = serde_json::json!("10.0.0.2");
+    }
     if let Some(region) = region.as_deref().filter(|r| !r.is_empty()) {
         config["EgressRegion"] = serde_json::Value::String(region.to_string());
     }
@@ -343,14 +355,123 @@ fn restore_kde_proxy(inner: &mut Inner) {
     inner.kde_proxy_applied = false;
 }
 
+
+/* ---------------- TUN mode (test build, local only) ---------------- */
+
+static TUN_HELPER: &str = include_str!("../tun-helper.sh");
+
+fn tun_paths(app: &AppHandle) -> Option<(PathBuf, PathBuf)> {
+    let dir = app.path().app_data_dir().ok()?;
+    Some((dir.join("tun-helper.sh"), dir.join("tun-state")))
+}
+
+fn emit_tun_log(app: &AppHandle, line: &str) {
+    let _ = app.emit(
+        "core-notice",
+        serde_json::json!({
+            "noticeType": "TunLog",
+            "data": { "message": line },
+            "raw": line,
+        }),
+    );
+}
+
+/// Write helper script to app data dir and run it via pkexec.
+/// Returns helper stdout (setup prints UPLINK=<iface>).
+fn run_tun_helper(app: &AppHandle, args: &[&str]) -> Result<String, String> {
+    let (helper, _state) = tun_paths(app).ok_or("cannot resolve app data dir")?;
+    if let Some(parent) = helper.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&helper, TUN_HELPER).map_err(|e| e.to_string())?;
+    make_executable(&helper);
+
+    emit_tun_log(app, &format!("[TUN] pkexec {} {}", helper.display(), args.join(" ")));
+    let output = Command::new("pkexec")
+        .arg(&helper)
+        .args(args)
+        .output()
+        .map_err(|e| format!("failed to run pkexec: {e}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    for line in stdout.lines() {
+        emit_tun_log(app, line);
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    for line in stderr.lines().filter(|l| !l.trim().is_empty()) {
+        emit_tun_log(app, &format!("ERROR [TUN] stderr: {line}"));
+    }
+    if output.status.success() {
+        emit_tun_log(app, "[TUN] helper exit=0");
+    } else {
+        emit_tun_log(
+            app,
+            &format!(
+                "ERROR [TUN] helper exit={}",
+                output.status.code().unwrap_or(-1)
+            ),
+        );
+    }
+    if output.status.success() {
+        Ok(stdout)
+    } else {
+        Err(format!(
+            "TUN helper failed (exit {}). See [TUN] logs.",
+            output.status.code().unwrap_or(-1)
+        ))
+    }
+}
+
+fn tun_setup(app: &AppHandle) -> Result<String, String> {
+    let (_helper, state) = tun_paths(app).ok_or("cannot resolve app data dir")?;
+    let uid = std::env::var("UID").unwrap_or_else(|_| {
+        Command::new("id")
+            .arg("-u")
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_else(|_| "1000".to_string())
+    });
+    let out = run_tun_helper(app, &["setup", &uid, &state.display().to_string()])?;
+    for line in out.lines() {
+        if let Some(iface) = line.trim().strip_prefix("[TUN] UPLINK=") {
+            return Ok(iface.trim().to_string());
+        }
+    }
+    Err("TUN setup did not report uplink interface. See [TUN] logs.".to_string())
+}
+
+fn tun_teardown(app: &AppHandle) {
+    if let Some((_helper, state)) = tun_paths(app) {
+        if let Err(e) = run_tun_helper(app, &["teardown", &state.display().to_string()]) {
+            emit_tun_log(app, &format!("[TUN] teardown error: {e}"));
+        }
+    }
+}
+
+#[tauri::command]
+fn tun_state_exists(app: AppHandle) -> bool {
+    tun_paths(&app).map(|(_h, s)| s.is_file()).unwrap_or(false)
+}
+
+#[tauri::command]
+fn tun_cleanup(app: AppHandle) -> Result<(), String> {
+    tun_teardown(&app);
+    Ok(())
+}
+
 /* ---------------- Core process ---------------- */
 
-fn stop_core(inner: &mut Inner) {
+fn stop_core(app: Option<&AppHandle>, inner: &mut Inner) {
     if let Some(mut child) = inner.child.take() {
         let _ = child.kill();
         let _ = child.wait();
     }
     restore_kde_proxy(inner);
+    if inner.tun_active {
+        inner.tun_active = false;
+        if let Some(app) = app {
+            tun_teardown(app);
+        }
+    }
     inner.connecting = false;
     inner.connected = false;
 }
@@ -379,6 +500,12 @@ fn spawn_notice_reader(
                         .unwrap_or("")
                         .to_string();
 
+                    if line.contains("DialPacketTunnelChannel: established channel") {
+                        if let Ok(mut inner) = state.lock() {
+                            inner.tun_packet_channel = true;
+                        }
+                        emit_tun_log(&app, "[TUN] packet tunnel channel ESTABLISHED");
+                    }
                     if notice_type == "Tunnels" {
                         let count = notice
                             .get("data")
@@ -387,6 +514,9 @@ fn spawn_notice_reader(
                             .unwrap_or(0);
                         if let Ok(mut inner) = state.lock() {
                             if count >= 1 {
+                                if !inner.connected {
+                                    inner.tun_connected_at = Some(std::time::Instant::now());
+                                }
                                 inner.connected = true;
                                 inner.connecting = false;
                                 // Apply the KDE system proxy only once the
@@ -492,12 +622,72 @@ fn spawn_traffic_sampler(app: AppHandle, state: Arc<Mutex<Inner>>, pid: u32) {
     });
 }
 
+
+/// TUN diagnostics: verify core actually holds the TUN fd, link carrier,
+/// policy routing, and that the packet tunnel channel gets established.
+/// Emits [TUN] lines; failures start with ERROR (red in Logs panel).
+fn spawn_tun_diagnostics(app: AppHandle, state: Arc<Mutex<Inner>>, core_pid: u32) {
+    std::thread::spawn(move || {
+        for delay_secs in [2u64, 8, 20] {
+            std::thread::sleep(std::time::Duration::from_secs(if delay_secs == 2 { 2 } else if delay_secs == 8 { 6 } else { 12 }));
+            // Stop if core gone / TUN off.
+            let (active, connected, channel, connected_at, reported) = {
+                match state.lock() {
+                    Ok(inner) => (inner.tun_active, inner.connected, inner.tun_packet_channel, inner.tun_connected_at, inner.tun_channel_error_reported),
+                    Err(_) => return,
+                }
+            };
+            if !active {
+                return;
+            }
+            // Does core hold /dev/net/tun open?
+            let mut tun_fd = false;
+            if let Ok(entries) = std::fs::read_dir(format!("/proc/{core_pid}/fd")) {
+                for e in entries.flatten() {
+                    if let Ok(target) = std::fs::read_link(e.path()) {
+                        if target.to_string_lossy().contains("/dev/net/tun") {
+                            tun_fd = true;
+                        }
+                    }
+                }
+            }
+            let link = Command::new("ip").args(["-details", "link", "show", "psiphon0"]).output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).replace('\n', " | "))
+                .unwrap_or_default();
+            let route_get = Command::new("ip").args(["route", "get", "1.1.1.1"]).output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().replace('\n', " | "))
+                .unwrap_or_default();
+            let table = Command::new("ip").args(["route", "show", "table", "18081"]).output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().replace('\n', " | "))
+                .unwrap_or_default();
+            emit_tun_log(&app, &format!("[TUN] diag t+{delay_secs}s core_pid={core_pid} tun_fd_open={tun_fd} connected={connected} packet_channel={channel}"));
+            emit_tun_log(&app, &format!("[TUN] diag link: {link}"));
+            emit_tun_log(&app, &format!("[TUN] diag route get 1.1.1.1: {route_get}"));
+            emit_tun_log(&app, &format!("[TUN] diag table 18081: {table}"));
+            if !tun_fd {
+                emit_tun_log(&app, "ERROR [TUN] core does NOT hold /dev/net/tun open; TUN link will stay linkdown and no packets flow");
+            }
+            if link.contains("linkdown") || link.contains("state DOWN") {
+                emit_tun_log(&app, "ERROR [TUN] psiphon0 linkdown detected (no carrier / core not attached)");
+            }
+            if delay_secs == 20 && connected && !channel && !reported {
+                if let Ok(mut inner) = state.lock() {
+                    inner.tun_channel_error_reported = true;
+                }
+                let _ = connected_at;
+                emit_tun_log(&app, "ERROR [TUN] tunnel is up but packet tunnel channel NOT established after 20s; server may not support packet tunnel. Disconnect and reconnect (different server/region), and send red ERROR lines + DialPacketTunnelChannel notices");
+            }
+        }
+    });
+}
+
 #[tauri::command]
 fn connect(
     app: AppHandle,
     state: State<'_, AppState>,
     region: Option<String>,
     system_proxy: bool,
+    tun_mode: bool,
 ) -> Result<(), String> {
     {
         let inner = state.0.lock().map_err(|_| "state lock poisoned")?;
@@ -512,7 +702,7 @@ fn connect(
              (installs to ~/.local/share/psiphon-linux/)."
         )
     })?;
-    let config_path = write_core_config(&app, &region)?;
+    let config_path = write_core_config(&app, &region, tun_mode)?;
 
     // Run the core with the app data dir as cwd so its datastore and the
     // downloaded remote server list live next to psiphon.config.
@@ -521,15 +711,42 @@ fn connect(
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."));
 
-    let mut child = Command::new(&core)
-        .arg("-config")
-        .arg(&config_path)
+    // TUN mode: privileged setup first (pkexec), then core opens psiphon0.
+    let tun_uplink = if tun_mode {
+        emit_tun_log(&app, "[TUN] TUN mode requested; running privileged setup via pkexec...");
+        match tun_setup(&app) {
+            Ok(iface) => {
+                emit_tun_log(&app, &format!("[TUN] setup ok, uplink={iface}; starting core with -tunDevice psiphon0"));
+                Some(iface)
+            }
+            Err(e) => return Err(e),
+        }
+    } else {
+        None
+    };
+
+    let mut cmd = Command::new(&core);
+    cmd.arg("-config").arg(&config_path);
+    if let Some(iface) = &tun_uplink {
+        cmd.arg("-tunDevice")
+            .arg("psiphon0")
+            .arg("-tunBindInterface")
+            .arg(iface)
+            .arg("-tunDNSServers")
+            .arg("8.8.8.8,8.8.4.4");
+    }
+    let mut child = cmd
         .current_dir(&work_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("failed to start {}: {e}", core.display()))?;
+        .map_err(|e| {
+            if tun_mode {
+                tun_teardown(&app);
+            }
+            format!("failed to start {}: {e}", core.display())
+        })?;
 
     let core_pid = child.id();
     let stdout = child.stdout.take();
@@ -541,7 +758,11 @@ fn connect(
         inner.connecting = true;
         inner.connected = false;
         inner.region = region;
-        inner.system_proxy_requested = system_proxy;
+        inner.system_proxy_requested = system_proxy && !tun_mode;
+        inner.tun_active = tun_mode;
+        inner.tun_packet_channel = false;
+        inner.tun_connected_at = None;
+        inner.tun_channel_error_reported = false;
     }
 
     // ConsoleClient writes JSON notices to stderr by default.
@@ -552,6 +773,9 @@ fn connect(
         spawn_notice_reader(app.clone(), Arc::clone(&state.0), stdout, false);
     }
     spawn_traffic_sampler(app.clone(), Arc::clone(&state.0), core_pid);
+    if tun_mode {
+        spawn_tun_diagnostics(app.clone(), Arc::clone(&state.0), core_pid);
+    }
 
     // Watcher: if the core exits on its own, clean up proxy + state.
     let watcher_state = Arc::clone(&state.0);
@@ -567,6 +791,10 @@ fn connect(
                     Ok(Some(_status)) => {
                         inner.child = None;
                         restore_kde_proxy(&mut inner);
+                        if inner.tun_active {
+                            inner.tun_active = false;
+                            tun_teardown(&app);
+                        }
                         inner.connecting = false;
                         inner.connected = false;
                         true
@@ -587,9 +815,9 @@ fn connect(
 }
 
 #[tauri::command]
-fn disconnect(state: State<'_, AppState>) -> Result<(), String> {
+fn disconnect(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let mut inner = state.0.lock().map_err(|_| "state lock poisoned")?;
-    stop_core(&mut inner);
+    stop_core(Some(&app), &mut inner);
     Ok(())
 }
 
@@ -681,7 +909,9 @@ pub fn run() {
             get_status,
             get_core_info,
             import_core,
-            reset_core
+            reset_core,
+            tun_state_exists,
+            tun_cleanup
         ])
         .setup(|app| {
             let show = MenuItem::with_id(app, "show", "Show Psiphon", true, None::<&str>)?;
@@ -725,7 +955,7 @@ pub fn run() {
         .run(move |_app, event| {
             if let tauri::RunEvent::Exit = event {
                 if let Ok(mut inner) = cleanup_state.lock() {
-                    stop_core(&mut inner);
+                    stop_core(None, &mut inner);
                 }
             }
         });

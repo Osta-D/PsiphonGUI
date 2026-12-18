@@ -219,3 +219,5 @@ body {
 .core-actions { display: flex; gap: 8px; margin-top: 10px; }
 .small-btn { background: #1c1c22; color: #fff; border: 1px solid #2c2c36; border-radius: 999px; padding: 7px 14px; font-size: 13px; cursor: pointer; }
 .small-btn:active { background: #26262f; }
+
+.log-error { color: #ff4d4d; font-weight: 700; }

@@ -28,6 +28,7 @@ const state = {
   region: localStorage.getItem("region") || "", // "" = Fastest Region
   pendingRegion: "",
   systemProxy: localStorage.getItem("systemProxy") !== "0",
+  tunMode: localStorage.getItem("tunMode") === "1",
   connectedSince: null,
   actualRegion: "", // real egress country reported by the core
   bytes: { sent: 0, received: 0, lastSent: null, lastReceived: null, lastTime: null, speedUp: 0, speedDown: 0 },
@@ -59,9 +60,31 @@ function renderActualRegion() {
 
 /* ---------- Logs ---------- */
 const logView = $("log-view");
+const logLines = [];
+function isErrorLine(text) {
+  // Routine core notices while trying servers are not errors: the core
+  // attempts many servers and only needs one to succeed.
+  if (/failed to make dial parameters|missing public key|failed to connect to|setSocketBPF/i.test(text)) {
+    return false;
+  }
+  // Genuine failures are explicitly prefixed with ERROR by the backend
+  // (helper non-zero exit, packet channel timeout, linkdown after
+  // established, core exit). Helper stderr / non-zero exit also count.
+  return /^ERROR\b/.test(text) ||
+    /\[TUN\] stderr:/.test(text) ||
+    /helper exit=(-?\d+)/.test(text) && !/helper exit=0\b/.test(text);
+}
 function logLine(text) {
   const time = new Date().toTimeString().slice(0, 8);
-  logView.textContent += `[${time}] ${text}\n`;
+  const error = isErrorLine(text);
+  const line = error
+    ? `ERROR [${time}] ${text.replace(/^ERROR\s*/, "")}`
+    : `[${time}] ${text}`;
+  logLines.push(line);
+  const span = document.createElement("span");
+  if (error) span.className = "log-error";
+  span.textContent = line + "\n";
+  logView.appendChild(span);
   logView.scrollTop = logView.scrollHeight;
 }
 
@@ -185,6 +208,10 @@ function handleNotice(payload) {
   if (!payload) return;
   const type = payload.noticeType || "Notice";
   const data = payload.data || {};
+  if (type === "TunLog") {
+    logLine(data.message || "");
+    return;
+  }
   logLine(`${type} ${JSON.stringify(data)}`);
 
   const foundRegion = extractEgressRegion(type, data);
@@ -222,7 +249,7 @@ if (listen) {
     renderUsage();
   });
   listen("core-exited", () => {
-    logLine("Core process exited.");
+    logLine("ERROR Core process exited unexpectedly.");
     if (state.status !== "disconnected") setStatus("disconnected");
   });
 }
@@ -231,7 +258,7 @@ if (listen) {
 async function connect() {
   if (state.status !== "disconnected") return;
   setStatus("connecting");
-  logLine(`Starting core (region: ${regionName(state.region)}, system proxy: ${state.systemProxy ? "on" : "off"})...`);
+  logLine(`Starting core (region: ${regionName(state.region)}, TUN: ${state.tunMode ? "on" : "off"}, system proxy: ${state.systemProxy ? "on" : "off"})...`);
   state.actualRegion = "";
   resetUsage();
   renderActualRegion();
@@ -241,6 +268,7 @@ async function connect() {
       await invoke("connect", {
         region: state.region || null,
         systemProxy: state.systemProxy,
+        tunMode: state.tunMode,
       });
     } catch (err) {
       logLine(`Error: ${err}`);
@@ -355,6 +383,29 @@ proxyToggle.addEventListener("click", () => {
   renderProxyToggle();
 });
 
+const tunToggle = $("toggle-tun");
+function renderTunToggle() {
+  tunToggle.classList.toggle("on", state.tunMode);
+  tunToggle.setAttribute("aria-checked", String(state.tunMode));
+}
+tunToggle.addEventListener("click", () => {
+  state.tunMode = !state.tunMode;
+  localStorage.setItem("tunMode", state.tunMode ? "1" : "0");
+  renderTunToggle();
+  logLine(`TUN mode ${state.tunMode ? "on" : "off"} (applies on next connect).`);
+});
+$("btn-tun-cleanup").addEventListener("click", async () => {
+  if (!invoke) return;
+  logLine("[TUN] manual cleanup requested...");
+  try {
+    await invoke("tun_cleanup");
+    $("btn-tun-cleanup").classList.add("hidden");
+    logLine("[TUN] cleanup done.");
+  } catch (e) {
+    logLine(`[TUN] cleanup failed: ${e}`);
+  }
+});
+
 /* ---------- Core import ---------- */
 function renderCoreInfo(info) {
   if (!info) return;
@@ -398,7 +449,7 @@ $("btn-reset-core").addEventListener("click", async () => {
 
 /* ---------- Logs actions ---------- */
 $("logs-copy").addEventListener("click", async () => {
-  const text = logView.textContent;
+  const text = logLines.join("\n");
   try {
     await navigator.clipboard.writeText(text);
     logLine("Logs copied to clipboard.");
@@ -412,7 +463,13 @@ $("logs-copy").addEventListener("click", async () => {
     logLine("Logs copied to clipboard.");
   }
 });
+$("logs-copy-errors").addEventListener("click", async () => {
+  const text = logLines.filter((l) => l.startsWith("ERROR")).join("\n") || "(no errors)";
+  try { await navigator.clipboard.writeText(text); } catch (_) {}
+  logLine("Error lines copied to clipboard.");
+});
 $("logs-clear").addEventListener("click", () => {
+  logLines.length = 0;
   logView.textContent = "";
 });
 
@@ -421,10 +478,19 @@ $("region-pill-label").textContent = regionName(state.region);
 renderActualRegion();
 renderUsage();
 renderProxyToggle();
+renderTunToggle();
 setStatus("disconnected");
 logLine(tauri ? "Psiphon for Linux ready." : "Preview mode: simulated core notices (no Tauri backend).");
 
 if (invoke) {
+  invoke("tun_state_exists")
+    .then((exists) => {
+      if (exists) {
+        logLine("[TUN] WARNING: leftover TUN state from a previous session. Use Settings -> Clean up leftover TUN state if internet is broken.");
+        $("btn-tun-cleanup").classList.remove("hidden");
+      }
+    })
+    .catch(() => {});
   invoke("get_status")
     .then((status) => {
       if (status && status.connected) setStatus("connected");

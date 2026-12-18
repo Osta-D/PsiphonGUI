@@ -18,6 +18,8 @@ network config. The interface is modeled on the Psiphon Android app.
 - Live core logs panel (copy / clear)
 - System proxy integration (KDE + GNOME + session environment), restored on
   disconnect
+- TUN mode (system-wide): routes all traffic through the tunnel, including
+  apps that ignore proxy settings and browser WebRTC
 - Local proxies: SOCKS5 on `127.0.0.1:11081`, HTTP on `127.0.0.1:18081`
 - Bundled official core binary (embedded at build time), with an
   "Import core" option in Settings to use your own core build
@@ -36,6 +38,28 @@ changes apply on the next connection.
 When "System proxy" is enabled, the KDE/GNOME proxy settings are applied only
 after the tunnel is up, and the previous values are restored on disconnect or
 exit.
+
+### TUN mode
+
+With "TUN mode" enabled in Settings, connecting asks for administrator
+access via `pkexec` (creating a TUN interface and changing routes requires
+root). A small helper creates the `psiphon0` interface, installs policy
+routing so all traffic goes through the tunnel while the core's own
+connection bypasses it, points DNS into the tunnel, and blocks non-local
+IPv6 to prevent leaks. On disconnect everything is torn down and the
+previous routing/DNS state is restored. If the app ever exits without
+cleaning up, a "Clean up leftover TUN state" button appears in Settings on
+the next start.
+
+Manual recovery, if networking is ever left in a bad state:
+
+```bash
+sudo ip rule del priority 101
+sudo ip rule del priority 100
+sudo ip route flush table 18081
+sudo ip link del psiphon0
+sudo resolvectl revert psiphon0 2>/dev/null; sudo systemctl restart NetworkManager
+```
 
 ## Download
 
