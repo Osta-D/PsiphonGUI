@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshot.png" alt="PsiphonGUI main screen (UI mockup)" width="300">
+  <img src="docs/assets/screenshot.png" alt="PsiphonGUI main window" width="300">
 </p>
 
 ## ✨ Features

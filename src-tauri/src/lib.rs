@@ -111,7 +111,7 @@ fn find_core_binary(app: &AppHandle) -> Option<PathBuf> {
 
     let mut candidates: Vec<PathBuf> = Vec::new();
 
-    // App data dir, e.g. ~/.local/share/ir.psiphon.linux/
+    // App data dir, e.g. ~/.local/share/psiphonGUI/
     if let Ok(dir) = app.path().app_data_dir() {
         candidates.push(dir.join(CORE_BINARY_NAME));
     }

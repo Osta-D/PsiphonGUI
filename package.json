@@ -1,1 +1,1 @@
-{"description":"Unofficial Psiphon UI for Linux (Tauri v2, vanilla frontend)","devDependencies":{"@tauri-apps/cli":"^2"},"name":"psiphon-linux","private":true,"scripts":{"build":"tauri build","dev":"tauri dev","tauri":"tauri"},"version":"0.3.0"}
+{"description":"Unofficial Psiphon UI for Linux (Tauri v2, vanilla frontend)","devDependencies":{"@tauri-apps/cli":"^2"},"name":"psiphon-linux","private":true,"scripts":{"build":"tauri build","dev":"tauri dev","tauri":"tauri"},"version":"0.3.1"}
